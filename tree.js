@@ -3,24 +3,30 @@
 const get = (id) => document.getElementById(id);
 const canvas = get('scene');
 const ctx = canvas.getContext('2d');
+const lightLayer = document.createElement('canvas');
+const lightContext = lightLayer.getContext('2d');
 const scene = document.querySelector('.experience');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const mobile = matchMedia('(max-width: 720px)');
 const TAU = Math.PI * 2;
 const random = (min, max) => min + Math.random() * (max - min);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const colors = ['#ffdb85', '#ffec9e', '#fff3be', '#fff7d4', '#dcad5f', '#eac584'];
-const bulbColors = ['#fff1b4', '#ffc969', '#fc827a', '#fff6c8', '#a4ddff'];
+const colors = ['#ffd98a', '#ffc66d', '#fff1b2', '#fff7e6', '#ff8c86', '#9fd8ff'];
+const bulbColors = ['#ffe291', '#ff696d', '#9fd8ff'];
+const bulbPattern = [0, 0, 0, 1, 0, 0, 2, 0, 1, 0];
 const opening = get('opening');
 const frame = document.querySelector('.frame');
-const openingDuration = 4.25;
+const openingFormed = 4.4;
+const openingFadeStart = 6.1;
+const openingDuration = 7.4;
 const mobileNeedleCount = 7600;
 const photoLimit = 18;
 const orbitFrameCount = 8;
+const frameGlassEdge = 5 / 6;
 const minPitch = -.13;
 const maxPitch = Math.PI / 2 - .018;
 
-let width, height, centerX, topY, treeHeight, pixelRatio, stageTop, stageHeight;
+let width, height, centerX, topY, treeHeight, pixelRatio;
 let rotation = .35;
 let pitch = .17;
 let cameraTurn = 0;
@@ -32,12 +38,20 @@ let elapsed = 0;
 let openingTime = 0;
 let openingFinished = reducedMotion.matches;
 let stageMix = openingFinished ? 1 : 0;
+let openingAimX = 0;
+let openingAimY = 0;
+let openingOffsetX = 0;
+let openingOffsetY = 0;
 let scatter = 0;
 let scatterClock = 0;
 let scatterUntil = 0;
 let scatterAngle = 0;
 let scatterTravel = 0;
 let handScatter = false;
+let floatingMode = false;
+let floatingMix = 0;
+let particleCount, boxCount, ballCount;
+let pointerMarker;
 let drag = null;
 let previewImages = [];
 let visiblePhotos = [];
@@ -46,18 +60,10 @@ let focusedSlot = null;
 const photoFrameMotion = new Map();
 const foregroundFrames = [];
 
-function radiusAt(t, angle) {
-  const tier = (t * 8.5) % 1;
-  const branch = .84 + .16 * tier + .05 * Math.cos(angle * 9 + t * 35);
-  return .365 * Math.pow(t, .90) * branch;
-}
+const coneRadius = (heightAlongTree) => .40 * heightAlongTree;
 
 function point(t, angle, radius) {
   return { x: Math.cos(angle) * radius, y: t, z: Math.sin(angle) * radius };
-}
-
-function scatterPosition() {
-  return point(random(-.16, 1.12), random(0, TAU), .13 + Math.sqrt(Math.random()) * 1.02);
 }
 
 function explosionDirection() {
@@ -67,54 +73,85 @@ function explosionDirection() {
   return { x: direction.x * radius, y: direction.y * radius, z: direction.z * radius };
 }
 
+function floatingPosition() {
+  return { x: random(-.83, .83), y: random(-.16, 1.16), z: random(-.67, .67) };
+}
+
 const needles = Array.from({ length: 12000 }, (_, index) => {
-  const t = .02 + .98 * Math.pow(Math.random(), .77);
+  const t = random(.015, 1);
   const angle = random(0, TAU);
-  const radius = radiusAt(t, angle) * random(.48, 1.09);
+  const radius = coneRadius(t) * Math.sqrt(Math.random());
+  const tint = Math.random();
+  const colorIndex = tint < .49 ? 0 : tint < .64 ? 1 : tint < .83 ? 2 : tint < .94 ? 3 : tint < .98 ? 4 : 5;
   return {
     p: {},
-    gather: 1,
     needle: {
       ...point(t + random(-.007, .007), angle, radius),
-      colorIndex: Math.floor(random(0, colors.length)),
-      size: random(.85, 2.45),
+      colorIndex,
+      size: .8 + Math.random() ** 1.45 * 2.85,
       phase: random(0, TAU),
       glow: index % 6 === 0,
-      loose: scatterPosition(),
+      floating: floatingPosition(),
       burst: explosionDirection()
     }
   };
 });
 
-const ribbon = Array.from({ length: 485 }, (_, index) => {
-  const t = .05 + .95 * index / 485;
-  const angle = t * TAU * 5.4;
-  return point(t, angle, .365 * Math.pow(t, .90));
+const ribbon = Array.from({ length: 240 }, (_, index) => {
+  const progress = index / 239;
+  const t = .04 + .94 * progress;
+  return point(t, progress * TAU * 5, coneRadius(t) * 1.04 + .01);
 });
 
-const baubles = Array.from({ length: 320 }, (_, index) => {
+const baubles = Array.from({ length: 440 }, (_, index) => {
   const t = random(.17, .98);
   const angle = index * 2.39996;
   return {
-    ...point(t, angle, radiusAt(t, angle) * random(.89, 1.11)),
+    ...point(t, angle, coneRadius(t) * random(.61, 1.15)),
     size: random(.007, .018) * (.64 + t * .48),
     color: index % 3,
     box: index % 2 === 0,
     rotation: random(0, TAU),
     tilt: random(0, TAU),
+    floating: floatingPosition(),
     burst: explosionDirection()
   };
 });
 
-const snow = Array.from({ length: 740 }, () => ({
-  x: Math.random(), y: Math.random(), phase: random(0, TAU),
-  speed: random(.009, .043), size: random(.5, 2.6), light: random(.18, .89)
+const openingSnow = Array.from({ length: 268 }, (_, index) => ({
+  x: Math.random(), y: Math.random(), phase: random(0, TAU), glyph: index < 19,
+  speed: .022 + Math.random() ** 1.6 * .065, sway: random(.009, .036),
+  size: .61 + Math.random() ** 2.7 * 2.35, light: random(.30, .72)
+}));
+const snow = Array.from({ length: 1400 }, () => ({
+  ...point(random(-.56, 1.07), random(0, TAU), 1.73 * Math.sqrt(Math.random())),
+  speed: random(.04, .12), drift: random(.01, .043), phase: random(0, TAU),
+  size: .43 + Math.random() ** 2.7 * 1.26, light: random(.27, .85)
 }));
 
 const floorDust = Array.from({ length: 275 }, () => ({
   ...point(1.009, random(0, TAU), Math.sqrt(Math.random()) * .67),
   size: random(.45, 1.45), phase: random(0, TAU)
 }));
+
+const openingColors = ['#e7ae59', '#ffc784', '#ffe0a7', '#fff0cb', '#fff8e8'];
+const openingDots = Array.from({ length: 13200 }, () => {
+  const level = .01 + .99 * Math.random() ** .67;
+  const angle = random(0, TAU);
+  const tier = (level * 11) % 1;
+  const radius = .41 * level ** 1.11 * (.75 + .25 * tier) * random(.42, 1.1);
+  return {
+    ...point(level + random(-.012, .012), angle, radius),
+    color: openingColors[Math.floor(random(0, openingColors.length))],
+    delay: (1 - level) * 1.06 + random(0, .89),
+    startAngle: random(0, TAU),
+    startRadius: random(.48, 1.27),
+    startHeight: random(-.16, 1.18),
+    phase: random(0, TAU),
+    size: .55 + Math.random() ** 2 * 1.48,
+    strength: random(.20, .73)
+  };
+});
 
 function gradientSprite(size, stops) {
   const sprite = document.createElement('canvas');
@@ -131,17 +168,19 @@ function gradientSprite(size, stops) {
 const amberGlow = gradientSprite(64, [
   [0, '#fff7d0'], [.13, '#ffd394'], [.35, '#e6a65150'], [1, '#e29e4500']
 ]);
-const particleLights = colors.map((color) => gradientSprite(32, [
-  [0, '#fffbdc'], [.28, color], [.38, color + 'db'], [.56, color + '58'], [1, color + '00']
-]));
-const snowGlow = gradientSprite(48, [
-  [0, '#ffffff'], [.19, '#e8f3e6d9'], [.44, '#d6e5db50'], [1, '#c1d6d100']
+const openingHaze = gradientSprite(128, [
+  [0, '#886335a8'], [.38, '#5d442478'], [.76, '#37291428'], [1, '#261b0d00']
 ]);
-const ornaments = [
-  ['#fff7cc', '#a46c20', '#140c0a'],
-  ['#fff0c4', '#bd7d25', '#26140a'],
-  ['#fff2d0', '#96651e', '#201108']
-].map(([highlight, main, shade]) => {
+function particleLight(color) {
+  return gradientSprite(32, [
+    [0, '#ffedb2'], [.27, '#ffe6a0'], [.37, color], [.47, color + '98'], [.64, color + '2b'], [1, color + '00']
+  ]);
+}
+const particleLights = colors.map(particleLight);
+const snowGlow = gradientSprite(48, [
+  [0, '#ffffff'], [.16, '#f4f8ffd1'], [.42, '#cedff750'], [1, '#c6d8ef00']
+]);
+function bellSprite([highlight, main, shade]) {
   const sprite = document.createElement('canvas');
   sprite.width = sprite.height = 48;
   const brush = sprite.getContext('2d');
@@ -159,7 +198,12 @@ const ornaments = [
   brush.strokeStyle = '#ffdfa14f';
   brush.stroke();
   return sprite;
-});
+}
+const ornaments = [
+  ['#fff7cc', '#a46c20', '#140c0a'],
+  ['#fff0c4', '#bd7d25', '#26140a'],
+  ['#fff2d0', '#96651e', '#201108']
+].map(bellSprite);
 
 function resize() {
   const bounds = canvas.getBoundingClientRect();
@@ -169,26 +213,23 @@ function resize() {
   canvas.width = Math.round(width * pixelRatio);
   canvas.height = Math.round(height * pixelRatio);
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  const lightScale = Math.min(.34, 475 / Math.max(1, width));
+  lightLayer.width = Math.max(1, Math.round(width * lightScale));
+  lightLayer.height = Math.max(1, Math.round(height * lightScale));
+  lightContext.setTransform(lightScale, 0, 0, lightScale, 0, 0);
+  lightContext.globalCompositeOperation = 'lighter';
 
   const immersive = document.fullscreenElement === scene || scene.classList.contains('immersive');
   centerX = width * .5;
   if (mobile.matches && !immersive) {
     const start = document.querySelector('.greeting').getBoundingClientRect().bottom - bounds.top + 29;
     const end = document.querySelector('.bottom-bar').getBoundingClientRect().top - bounds.top - 30;
-    stageHeight = Math.min(Math.max(150, end - start), width * 1.19);
-    stageTop = (start + end - stageHeight) / 2;
+    treeHeight = Math.min(Math.max(150, end - start), width * 1.19);
+    topY = (start + end - treeHeight) / 2;
   } else {
-    stageHeight = Math.min(height * .835, width * .83);
-    stageTop = height * .50 - stageHeight * .49;
+    treeHeight = Math.min(height * .835, width * .83);
+    topY = height * .50 - treeHeight * .49;
   }
-  setSceneSize();
-}
-
-function setSceneSize() {
-  const smaller = Math.min(height * .49, width * .97);
-  treeHeight = smaller + (stageHeight - smaller) * stageMix;
-  const openingTop = height * .67 - smaller;
-  topY = openingTop + (stageTop - openingTop) * stageMix;
 }
 
 function cameraView() {
@@ -200,18 +241,18 @@ function cameraView() {
   return {
     cos: Math.cos(angle), sin: Math.sin(angle),
     cosPitch, sinPitch: Math.sin(pitch),
-    overhead, scale, midY: topY + treeHeight * (.5 - overhead * cosPitch * .43)
+    overhead, scale, centerX, midY: topY + treeHeight * (.5 - overhead * cosPitch * .43)
   };
 }
 
-function project(p, view, mix = 0, spread = 1, screen = {}, burst = 0) {
-  const x0 = p.x + (mix ? (p.loose.x * spread - p.x) * mix : 0) + (burst ? p.burst.x * burst : 0);
-  const y0 = p.y + (mix ? (p.loose.y - p.y) * mix : 0) + (burst ? p.burst.y * burst : 0) - .5;
-  const z0 = p.z + (mix ? (p.loose.z * spread - p.z) * mix : 0) + (burst ? p.burst.z * burst : 0);
+function project(p, view, screen = {}, burst = 0, floating = 0) {
+  const x0 = p.x + (floating ? (p.floating.x - p.x) * floating : 0) + (burst ? p.burst.x * burst : 0);
+  const y0 = p.y + (floating ? (p.floating.y - p.y) * floating : 0) + (burst ? p.burst.y * burst : 0) - .5;
+  const z0 = p.z + (floating ? (p.floating.z - p.z) * floating : 0) + (burst ? p.burst.z * burst : 0);
   const turnedZ = x0 * view.sin + z0 * view.cos;
   const z = turnedZ * view.cosPitch - y0 * view.sinPitch;
   const depth = 1 / (1 - z * .24);
-  screen.x = centerX + (x0 * view.cos - z0 * view.sin) * view.scale * depth;
+  screen.x = view.centerX + (x0 * view.cos - z0 * view.sin) * view.scale * depth;
   screen.y = view.midY + (y0 * view.cosPitch + turnedZ * view.sinPitch) * view.scale * depth;
   screen.depth = depth;
   screen.z = z;
@@ -220,6 +261,19 @@ function project(p, view, mix = 0, spread = 1, screen = {}, burst = 0) {
 
 function spriteAt(sprite, x, y, size) {
   ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+}
+
+function addSceneLight(sprite, x, y, size, opacity) {
+  lightContext.globalAlpha = opacity;
+  lightContext.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+}
+
+function drawSceneLighting() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.globalAlpha = .28 * stageMix;
+  ctx.drawImage(lightLayer, 0, 0, width, height);
+  ctx.restore();
 }
 
 function shape(fill, points) {
@@ -235,8 +289,9 @@ function drawStar(view) {
   const center = { x: 0, y: -.028, z: 0 };
   const { x, y, depth } = project(center, view);
   const radius = clamp(view.scale * .044 * depth, 12, 32) * (1 + musicRhythm * .12);
-  ctx.globalAlpha = .79 + lightPulse * .1 + musicRhythm * .11;
-  spriteAt(amberGlow, x, y, radius * 8.6);
+  addSceneLight(amberGlow, x, y, radius * 9.1, .8 + lightPulse * .08 + musicRhythm * .12);
+  ctx.globalAlpha = .56;
+  spriteAt(amberGlow, x, y, radius * 3.4);
   ctx.globalAlpha = .7 + .15 * Math.sin(elapsed * 2);
   shape('#ffe1a2', [[x - radius * 2.35, y], [x, y - 1], [x + radius * 2.35, y], [x, y + 1]]);
   shape('#ffe1a2', [[x, y - radius * 1.8], [x + 1.4, y], [x, y + radius * 1.76], [x - 1.4, y]]);
@@ -289,19 +344,64 @@ function drawStar(view) {
   }
 }
 
-function drawSnow() {
-  const count = mobile.matches ? 440 : snow.length;
+function drawOpeningSnow(opacity) {
+  const count = mobile.matches ? 160 : openingSnow.length;
   for (let index = 0; index < count; index++) {
-    const flake = snow[index];
-    const x = (flake.x * 1.12 - .06) * width + Math.sin(elapsed * .42 + flake.phase) * (5 + flake.size * 8);
-    const y = ((flake.y + elapsed * flake.speed) % 1) * height;
-    ctx.globalAlpha = flake.light;
-    if (flake.size > 1.7) spriteAt(snowGlow, x, y, flake.size * 5.4);
-    else {
-      ctx.fillStyle = '#dfede2';
+    const flake = openingSnow[index];
+    const fall = (flake.y + openingTime * flake.speed) % 1;
+    const x = (flake.x + Math.sin(openingTime * .82 + flake.phase) * flake.sway) * width + openingOffsetX * .36;
+    const y = fall * (height + 30) - 15;
+    ctx.globalAlpha = flake.light * opacity * smoothStep(fall / .09) * smoothStep((1 - fall) / .1);
+    if (flake.glyph) {
+      ctx.strokeStyle = '#fff0d9';
+      ctx.lineWidth = .6;
+      const radius = 2.2 + flake.size;
+      ctx.beginPath();
+      for (let arm = 0; arm < 6; arm++) {
+        const angle = arm * Math.PI / 3 + flake.phase + openingTime * .24;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
+      }
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#fff0d8';
       ctx.fillRect(x, y, flake.size, flake.size);
     }
   }
+  ctx.globalAlpha = 1;
+}
+
+function drawSnow(view) {
+  const count = mobile.matches ? 650 : snow.length;
+  const world = {};
+  const p = {};
+  const heightRange = 1.63;
+  const sizeScale = Math.max(.85, view.scale / 450);
+  for (let index = 0; index < count; index++) {
+    const flake = snow[index];
+    const travelled = flake.y + .56 + elapsed * flake.speed;
+    const cycle = Math.floor(travelled / heightRange);
+    const angle = cycle ? cycle * 2.39996 + flake.phase : 0;
+    world.x = flake.x * Math.cos(angle) - flake.z * Math.sin(angle)
+      - flake.drift * Math.cos(elapsed * .8 + flake.phase) / .8;
+    world.z = flake.x * Math.sin(angle) + flake.z * Math.cos(angle)
+      + flake.drift * Math.sin(elapsed * .6 + flake.phase) / .6;
+    world.y = -.56 + travelled % heightRange;
+    project(world, view, p);
+    if (p.x < -8 || p.x > width + 8 || p.y < -8 || p.y > height + 8) continue;
+    const size = clamp(flake.size * p.depth * sizeScale, .32, 4.1);
+    ctx.globalAlpha = flake.light * clamp(p.depth, .6, 1);
+    if (size > 1.3) spriteAt(snowGlow, p.x, p.y, size * 5.1);
+    ctx.fillStyle = '#f7faff';
+    ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+  }
+  for (const flake of openingSnow) {
+    ctx.globalAlpha = flake.light * .52;
+    ctx.fillStyle = '#dae6f5';
+    const size = .4 + flake.size * .34;
+    ctx.fillRect(flake.x * width, flake.y * height, size, size);
+  }
+  ctx.globalAlpha = 1;
 }
 
 const floorGlow = gradientSprite(96, [
@@ -379,7 +479,15 @@ const cubeFaces = [
   [1, [3, 2, 6, 7]], [1, [0, 3, 7, 4]], [0, [1, 2, 6, 5]]
 ];
 
-function drawOrnamentBox(view, ornament, center, burst) {
+function ornamentPosition(ornament, burst) {
+  return {
+    x: ornament.x + (ornament.floating.x - ornament.x) * floatingMix + ornament.burst.x * burst,
+    y: ornament.y + (ornament.floating.y - ornament.y) * floatingMix + ornament.burst.y * burst,
+    z: ornament.z + (ornament.floating.z - ornament.z) * floatingMix + ornament.burst.z * burst
+  };
+}
+
+function drawOrnamentBox(view, ornament, center, world) {
   const yaw = ornament.rotation + elapsed * .24;
   const tilt = ornament.tilt + elapsed * .19;
   const cosYaw = Math.cos(yaw);
@@ -387,16 +495,13 @@ function drawOrnamentBox(view, ornament, center, burst) {
   const cosTilt = Math.cos(tilt);
   const sinTilt = Math.sin(tilt);
   const size = ornament.size * .89;
-  const x0 = ornament.x + ornament.burst.x * burst;
-  const y0 = ornament.y + ornament.burst.y * burst;
-  const z0 = ornament.z + ornament.burst.z * burst;
   const vertices = cubeCorners.map(([x, y, z]) => {
     const vertical = y * cosTilt - z * sinTilt;
     const depth = y * sinTilt + z * cosTilt;
     return project({
-      x: x0 + (x * cosYaw - depth * sinYaw) * size,
-      y: y0 + vertical * size,
-      z: z0 + (x * sinYaw + depth * cosYaw) * size
+      x: world.x + (x * cosYaw - depth * sinYaw) * size,
+      y: world.y + vertical * size,
+      z: world.z + (x * sinYaw + depth * cosYaw) * size
     }, view);
   });
   for (const [shade, face] of cubeFaces) {
@@ -437,7 +542,7 @@ function drawBox(x, y, size, [front, side, lid], wrapped, view) {
   }
 }
 
-function drawGround(view, ground, ornamentCount, burst) {
+function drawGround(view, ground, scenery) {
   const scale = view.scale * ground.depth;
   const tilt = Math.max(.06, Math.abs(view.sinPitch));
   ctx.save();
@@ -449,7 +554,7 @@ function drawGround(view, ground, ornamentCount, burst) {
 
   const screen = {};
   for (const dust of floorDust) {
-    project(dust, view, 0, 1, screen);
+    project(dust, view, screen);
     ctx.globalAlpha = (.24 + .18 * Math.sin(elapsed * 1.45 + dust.phase)) * (1 - Math.abs(dust.x));
     ctx.fillStyle = '#efd09e';
     ctx.fillRect(screen.x, screen.y, dust.size, dust.size);
@@ -463,11 +568,9 @@ function drawGround(view, ground, ornamentCount, burst) {
   if (view.overhead > .03 && stageMix > .03) {
     const radius = platformSpan(view, ground) * .465;
     ctx.globalAlpha = stageMix * view.overhead * .65;
-    for (let index = 0; index < ornamentCount; index++) {
-      const ornament = baubles[index];
-      const x = ornament.x + ornament.burst.x * burst;
-      const z = ornament.z + ornament.burst.z * burst;
-      project({ x, y: groundCenter.y, z }, view, 0, 1, screen);
+    for (const { ornament, world } of scenery) {
+      const { x, z } = world;
+      project({ x, y: groundCenter.y, z }, view, screen);
       if (Math.hypot(screen.x - ground.x, screen.y - ground.y) < radius) {
         const spread = 1.07 - ornament.y * .57;
         spriteAt(ornamentShadow, screen.x + scale * spread * .032, screen.y + scale * spread * .043,
@@ -480,15 +583,16 @@ function drawGround(view, ground, ornamentCount, burst) {
 
 const depthLayers = Array.from({ length: 12 }, () => []);
 const frameHeights = [.34, .68, .43, .23, .58, .77, .48, .62];
-const frameColors = ['#21364c', '#472932', '#1f413a'];
+const framePalettes = [
+  { glass: '#141a30', accent: '#ffd98a' },
+  { glass: '#2a1218', accent: '#ff5964' },
+  { glass: '#141a30', accent: '#9fd8ff' },
+  { glass: '#12251c', accent: '#7ee0a3' }
+];
 
 function smoothStep(value) {
   const t = clamp(value, 0, 1);
   return t * t * (3 - 2 * t);
-}
-
-function openingGather(t) {
-  return openingFinished ? 1 : smoothStep((openingTime - .3 - (1 - t) * 2.1) / .87);
 }
 
 function queuePhotoFrames(view, ground, delta) {
@@ -496,7 +600,7 @@ function queuePhotoFrames(view, ground, delta) {
   const entries = new Map(previewImages.map((photo, index) => [photo.slot, { photo, index }]));
   const slots = new Set([...frameHeights.keys(), ...entries.keys()]);
   const ringRadius = platformSpan(view, ground) * .43 / view.scale;
-  const focusedHeight = Math.min(height * .365, width * .41 * 1.19);
+  const focusedSize = Math.min(height * .365, width * .43);
   for (const slot of slots) {
     const angle = .34 + slot * TAU / orbitFrameCount + (slot >= orbitFrameCount ? .29 : 0) + elapsed * .05;
     const t = slot < orbitFrameCount ? frameHeights[slot] : .26 + (slot - orbitFrameCount) * .057;
@@ -507,12 +611,12 @@ function queuePhotoFrames(view, ground, delta) {
     const world = point(t, angle, radius);
     const p = project(world, view);
     const halfWidth = clamp(view.scale * .047, 14, 48) / view.scale;
-    const halfHeight = halfWidth * 1.19;
     const side = project({ x: world.x - Math.sin(angle) * halfWidth, y: t, z: world.z + Math.cos(angle) * halfWidth }, view);
-    const cardLean = .38 * (1 - view.overhead * .95);
-    const bottom = project({
-      x: world.x - Math.cos(angle) * halfHeight * cardLean,
-      y: t + halfHeight, z: world.z - Math.sin(angle) * halfHeight * cardLean
+    // Keep the frame vertical in world space as it turns around the tree.
+    const bottom = project({ x: world.x, y: t + halfWidth, z: world.z }, view);
+    const rim = project({
+      x: world.x + Math.cos(angle) * halfWidth * .09,
+      y: t, z: world.z + Math.sin(angle) * halfWidth * .09
     }, view);
     let a = side.x - p.x;
     let b = side.y - p.y;
@@ -520,10 +624,16 @@ function queuePhotoFrames(view, ground, delta) {
     let d = bottom.y - p.y;
     const determinant = a * d - b * c;
     if (determinant < 0) { a = -a; b = -b; }
-    if (view.overhead > .5 && Math.abs(determinant) < Math.hypot(a, b) * 2.3) {
-      const thickness = 2.3 / Math.max(1, Math.hypot(a, b));
-      c = -b * thickness;
-      d = a * thickness;
+    const horizontal = Math.hypot(a, b);
+    const vertical = Math.hypot(c, d);
+    if (Math.abs(determinant) < Math.max(horizontal, vertical) * 1.2) {
+      if (horizontal < vertical) {
+        a = d * 1.2 / Math.max(1, vertical);
+        b = -c * 1.2 / Math.max(1, vertical);
+      } else {
+        c = -b * 1.2 / Math.max(1, horizontal);
+        d = a * 1.2 / Math.max(1, horizontal);
+      }
     }
     const target = Number(slot === focusedSlot);
     const previous = photoFrameMotion.get(slot) || 0;
@@ -536,69 +646,113 @@ function queuePhotoFrames(view, ground, delta) {
     if (focus > .002) {
       x += (centerX - x) * focus;
       y += (view.midY - y) * focus;
-      a += (focusedHeight / 1.19 - a) * focus;
+      a += (focusedSize - a) * focus;
       b *= 1 - focus;
       c *= 1 - focus;
-      d += (focusedHeight - d) * focus;
+      d += (focusedSize - d) * focus;
     }
     if (Math.abs(a * d - b * c) < 15) continue;
-    const card = { x, y, a, b, c, d, slot, focus, ...entries.get(slot) };
+    const facing = Math.cos(angle + .6) * view.cos - Math.sin(angle + .6) * view.sin;
+    const gleam = (.5 + .5 * facing) ** 6;
+    const back = (rim.z > p.z ? -1 : 1) * (1 - focus);
+    const card = { x, y, a, b, c, d, backX: (rim.x - p.x) * back, backY: (rim.y - p.y) * back,
+      slot, focus, gleam, ...entries.get(slot) };
     if (focus > .002) foregroundFrames.push(card);
     else depthLayers[clamp(Math.floor((p.z + .51) * 12), 0, 11)].push({ p, card });
   }
 }
 
+function drawFrameDepth(card, highlight) {
+  const { x, y, a, b, c, d, backX, backY } = card;
+  if (Math.hypot(backX, backY) < .4) return;
+  const corners = [
+    [x - a - c, y - b - d], [x + a - c, y + b - d],
+    [x + a + c, y + b + d], [x - a + c, y - b + d]
+  ];
+  for (let index = 0; index < corners.length; index++) {
+    const start = corners[index];
+    const end = corners[(index + 1) % corners.length];
+    const cross = (end[0] - start[0]) * backY - (end[1] - start[1]) * backX;
+    if (cross >= 0) continue;
+    const shade = ctx.createLinearGradient(start[0], start[1], start[0] + backX, start[1] + backY);
+    shade.addColorStop(0, highlight > .5 ? '#bd8b35' : '#705126');
+    shade.addColorStop(.38, '#523713');
+    shade.addColorStop(1, '#21170e');
+    shape(shade, [start, end, [end[0] + backX, end[1] + backY], [start[0] + backX, start[1] + backY]]);
+  }
+}
+
 function drawPhotoFrame(card, depth) {
-  const { x, y, a, b, c, d, slot, photo, focus } = card;
+  const { x, y, a, b, c, d, slot, photo, focus, gleam } = card;
+  const palette = framePalettes[slot % framePalettes.length];
   ctx.save();
   ctx.globalAlpha = stageMix * clamp(.86 + depth * .24 + focus * .14, .6, 1);
+  const highlight = Math.min(1, gleam + focus * .73);
+  drawFrameDepth(card, highlight);
   ctx.transform(a, b, c, d, x, y);
-  ctx.strokeStyle = '#674723';
-  ctx.lineWidth = .11;
-  ctx.strokeRect(-.91, -.92, 1.96, 1.96);
-  if (focus > .002) {
-    const gold = ctx.createLinearGradient(-1, -1, .48, 1);
-    gold.addColorStop(0, '#fff4b1');
-    gold.addColorStop(.38, '#e7b649');
-    gold.addColorStop(.63, '#8b511c');
-    gold.addColorStop(.87, '#5c351e');
-    gold.addColorStop(1, '#e7b96b');
-    ctx.strokeStyle = gold;
-  } else ctx.strokeStyle = '#d3aa6b';
-  ctx.lineWidth = .15;
-  ctx.strokeRect(-.925, -.925, 1.85, 1.85);
-  ctx.strokeStyle = '#3d2a1e';
-  ctx.lineWidth = .055;
-  ctx.strokeRect(-.838, -.838, 1.676, 1.676);
+  const peak = .14 + .39 * gleam;
+  const gold = ctx.createLinearGradient(-.8, -1, .54, 1);
+  gold.addColorStop(0, '#785321');
+  gold.addColorStop(peak, highlight > .55 ? '#ffe75f' : '#ad8a4e');
+  gold.addColorStop(peak + .17, '#7b541c');
+  gold.addColorStop(.85, '#382613');
+  gold.addColorStop(1, '#735020');
+  ctx.fillStyle = gold;
+  ctx.shadowColor = '#ffbe53a8';
+  ctx.shadowBlur = 1 + highlight * (6 + focus * 18);
+  ctx.beginPath();
+  ctx.rect(-1, -1, 2, 2);
+  ctx.rect(-frameGlassEdge, -frameGlassEdge, frameGlassEdge * 2, frameGlassEdge * 2);
+  ctx.fill('evenodd');
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#ffe1a25e';
+  ctx.lineWidth = .018;
+  ctx.strokeRect(-.989, -.989, 1.978, 1.978);
+  ctx.strokeStyle = '#241a12';
+  ctx.lineWidth = .031;
+  ctx.strokeRect(-.852, -.852, 1.704, 1.704);
   if (photo) {
     const image = photo.image;
-    const orbitWidth = Math.min(image.naturalWidth, image.naturalHeight / 1.19);
+    const orbitWidth = Math.min(image.naturalWidth, image.naturalHeight);
     const cropWidth = orbitWidth + (image.naturalWidth - orbitWidth) * focus;
-    const cropHeight = orbitWidth * 1.19 + (image.naturalHeight - orbitWidth * 1.19) * focus;
-    const ratio = cropWidth * 1.19 / cropHeight;
-    const contentWidth = 1.68 * Math.min(1, ratio);
-    const contentHeight = 1.68 * Math.min(1, 1 / ratio);
-    ctx.fillStyle = '#151622';
-    ctx.fillRect(-.84, -.84, 1.68, 1.68);
+    const cropHeight = orbitWidth + (image.naturalHeight - orbitWidth) * focus;
+    const ratio = cropWidth / cropHeight;
+    const contentWidth = 2 * frameGlassEdge * Math.min(1, ratio);
+    const contentHeight = 2 * frameGlassEdge * Math.min(1, 1 / ratio);
+    ctx.fillStyle = palette.glass;
+    ctx.fillRect(-frameGlassEdge, -frameGlassEdge, frameGlassEdge * 2, frameGlassEdge * 2);
     ctx.drawImage(image, (image.naturalWidth - cropWidth) / 2, (image.naturalHeight - cropHeight) / 2,
       cropWidth, cropHeight, -contentWidth / 2, -contentHeight / 2, contentWidth, contentHeight);
   } else {
-    ctx.fillStyle = frameColors[slot % frameColors.length];
+    ctx.fillStyle = palette.glass;
     const frameAlpha = ctx.globalAlpha;
-    ctx.globalAlpha = frameAlpha * (.19 + focus * .16);
-    ctx.fillRect(-.84, -.84, 1.68, 1.68);
+    ctx.globalAlpha = frameAlpha * (.49 + focus * .12);
+    ctx.fillRect(-frameGlassEdge, -frameGlassEdge, frameGlassEdge * 2, frameGlassEdge * 2);
     ctx.globalAlpha = frameAlpha;
-    ctx.strokeStyle = '#eac88f';
+    ctx.strokeStyle = palette.accent;
     ctx.lineWidth = .035;
+    ctx.setLineDash([.055, .043]);
+    ctx.lineDashOffset = -elapsed * .18;
     ctx.beginPath();
     ctx.arc(0, 0, .34, 0, TAU);
-    ctx.moveTo(0, -.19);
-    ctx.lineTo(.13, 0);
-    ctx.lineTo(0, .19);
-    ctx.lineTo(-.13, 0);
-    ctx.closePath();
     ctx.stroke();
+    ctx.setLineDash([]);
+    const number = String(slot + 1).padStart(2, '0');
+    ctx.save();
+    ctx.scale(.01, .01);
+    ctx.fillStyle = palette.accent;
+    ctx.font = 'bold 15px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('CHRISTMAS ' + number, 0, 0);
+    ctx.restore();
   }
+  ctx.globalAlpha *= .75;
+  ctx.strokeStyle = palette.accent;
+  ctx.shadowColor = palette.accent;
+  ctx.shadowBlur = highlight * (2 + focus * 5);
+  ctx.lineWidth = .022;
+  ctx.strokeRect(-frameGlassEdge, -frameGlassEdge, frameGlassEdge * 2, frameGlassEdge * 2);
   ctx.restore();
   visiblePhotos.push(card);
 }
@@ -606,11 +760,19 @@ function drawPhotoFrame(card, depth) {
 function drawTree(view, ground, delta) {
   const scale = view.scale;
   const dotScale = (scale / 530) ** .65;
-  const dots = mobile.matches ? mobileNeedleCount : needles.length;
-  const ornamentCount = mobile.matches ? 160 : baubles.length;
+  const dots = particleCount ?? (mobile.matches ? mobileNeedleCount : needles.length);
+  const boxes = boxCount ?? (mobile.matches ? 80 : 160);
+  const balls = ballCount ?? (mobile.matches ? 80 : 160);
   const burst = scatter * (1 + musicRhythm * .22);
   const idleOverhead = view.overhead * (1 - scatter);
-  drawGround(view, ground, ornamentCount, burst);
+  const scenery = [];
+  for (let index = 0; index < 2 * Math.max(boxes, balls); index++) {
+    const ornament = baubles[index];
+    if (Math.floor(index / 2) >= (ornament.box ? boxes : balls)) continue;
+    const world = ornamentPosition(ornament, burst);
+    scenery.push({ ornament, world });
+  }
+  drawGround(view, ground, scenery);
   ctx.globalAlpha = stageMix * .84;
   const trunkTop = project({ x: 0, y: .87, z: 0 }, view);
   shape('#3a261e', [
@@ -624,26 +786,22 @@ function drawTree(view, ground, delta) {
   for (let index = 0; index < dots; index++) {
     const entry = needles[index];
     const { p, needle } = entry;
-    entry.gather = openingFinished ? 1 : openingGather(needle.y + .035 * Math.sin(needle.phase));
-    const spread = openingFinished ? 1 : .53 + .16 * Math.sin(needle.phase + elapsed * .8);
     if (scatterTravel > .007 && needle.glow) {
       entry.lastX = p.x;
       entry.lastY = p.y;
     }
-    project(needle, view, 1 - entry.gather, spread, p, burst);
+    project(needle, view, p, burst, floatingMix);
     if (p.x < -25 || p.x > width + 25 || p.y < -25 || p.y > height + 25) continue;
     depthLayers[clamp(Math.floor((p.z + .51) * 12), 0, 11)].push(entry);
   }
 
   for (let index = 0; index < ribbon.length; index++) {
     const p = project(ribbon[index], view);
-    const gather = openingGather(ribbon[index].y);
-    depthLayers[clamp(Math.floor((p.z + .51) * 12), 0, 11)].push({ p, ribbonIndex: index, gather });
+    depthLayers[clamp(Math.floor((p.z + .51) * 12), 0, 11)].push({ p, ribbonIndex: index });
   }
-  for (let index = 0; index < ornamentCount; index++) {
-    const ornament = baubles[index];
-    const p = project(ornament, view, 0, 1, undefined, burst);
-    depthLayers[clamp(Math.floor((p.z + .51) * 12), 0, 11)].push({ p, ornament });
+  for (const { ornament, world } of scenery) {
+    const p = project(world, view);
+    depthLayers[clamp(Math.floor((p.z + .51) * 12), 0, 11)].push({ p, ornament, world });
   }
 
   visiblePhotos = [];
@@ -668,41 +826,38 @@ function drawTree(view, ground, delta) {
   }
 
   for (const layer of depthLayers) {
-    for (const { p, needle, ribbonIndex, ornament, card, gather } of layer) {
+    for (const { p, needle, ribbonIndex, ornament, card, world } of layer) {
       if (needle) {
         const twinkle = .78 + .22 * Math.sin(needle.phase + elapsed * (1.65 + scatter));
         const size = needle.size * dotScale * p.depth;
-        ctx.globalAlpha = clamp((.88 + p.z * .25) * twinkle * (.29 + .71 * gather) * (1 - idleOverhead * .27), 0, 1);
-        spriteAt(particleLights[needle.colorIndex], p.x, p.y, size * (2.25 + view.overhead * .34));
+        ctx.globalAlpha = clamp((.79 + p.z * .25) * twinkle * (1 - idleOverhead * .32), 0, 1);
+        spriteAt(particleLights[needle.colorIndex], p.x, p.y, size * (2.05 + view.overhead * .34));
         if (needle.glow) {
-          ctx.globalAlpha = (.58 + lightPulse * .24 + musicRhythm * .18) * twinkle * (.43 + .57 * gather) * (1 - idleOverhead * .56);
-          spriteAt(amberGlow, p.x, p.y, 5 + size * 5.5);
+          const intensity = (.29 + lightPulse * .12 + musicRhythm * .12) * twinkle * (1 - idleOverhead * .56);
+          addSceneLight(amberGlow, p.x, p.y, 4 + size * 4, intensity);
         }
       } else if (ornament) {
         if (stageMix < .02) continue;
         const size = ornament.size * scale * 2 * p.depth;
         ctx.globalAlpha = stageMix * clamp(.91 + p.z * .24, 0, 1);
-        if (ornament.box) drawOrnamentBox(view, ornament, p, burst);
+        if (ornament.box) drawOrnamentBox(view, ornament, p, world);
         else spriteAt(ornaments[ornament.color], p.x, p.y, size);
       } else if (card) {
         drawPhotoFrame(card, p.z);
       } else {
         const glimmer = .83 + .17 * Math.sin(ribbonIndex * .31 - elapsed * 4.2);
-        const bulb = ribbonIndex % 3 === 0;
-        const size = (bulb ? 2 + 3 * stageMix + lightPulse * 1.2 + musicRhythm * .7 : 1.3) * p.depth * (scale / 570) ** .54;
-        ctx.globalAlpha = (p.z >= 0 ? .97 : .55) * glimmer * gather;
-        ctx.fillStyle = bulb && stageMix > .55 ? bulbColors[ribbonIndex % bulbColors.length] : '#ffe5a6';
-        if (bulb) {
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, size, 0, TAU);
-          ctx.fill();
-          spriteAt(amberGlow, p.x, p.y, 4 + size * 4);
-        } else ctx.fillRect(p.x, p.y, size, size);
+        const size = (3.05 + 1.7 * stageMix + lightPulse * .74 + musicRhythm * .7) * p.depth * (scale / 570) ** .54;
+        ctx.globalAlpha = (p.z >= 0 ? .97 : .55) * glimmer;
+        ctx.fillStyle = bulbColors[bulbPattern[ribbonIndex % bulbPattern.length]];
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, size, 0, TAU);
+        ctx.fill();
+        addSceneLight(amberGlow, p.x, p.y, 5 + size * 4, glimmer * .58);
       }
     }
   }
   ctx.globalAlpha = 1;
-  if (openingGather(.025) > .65) drawStar(view);
+  drawStar(view);
   ctx.globalAlpha = stageMix * (1 - view.overhead);
   if (ctx.globalAlpha > .02) for (const gift of gifts) drawGift(gift, view, ground);
   ctx.globalAlpha = 1;
@@ -713,22 +868,107 @@ function pulseScatter() {
   scatterUntil = scatterClock + .57;
 }
 
+function drawOpening() {
+  const opacity = 1 - stageMix;
+  const scale = Math.min(height * .585, width * 1.09, 820);
+  const center = centerX + openingOffsetX;
+  const baseline = height * .676 + openingOffsetY;
+  const angle = openingTime * .175;
+  const view = {
+    cos: Math.cos(angle), sin: Math.sin(angle), cosPitch: .992, sinPitch: .125,
+    centerX: center, scale, midY: baseline - scale * .5
+  };
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.fillStyle = '#0a1020';
+  ctx.fillRect(0, 0, width, height);
+  ctx.globalAlpha = opacity * .86;
+  spriteAt(openingHaze, center, baseline - scale * .55, scale * 2.02);
+  ctx.save();
+  ctx.translate(center, baseline);
+  ctx.scale(1, .18);
+  spriteAt(amberGlow, 0, 0, scale * 2.35);
+  ctx.restore();
+  drawOpeningSnow(opacity * .73);
+
+  const entrance = smoothStep(openingTime / .69);
+  const p = {};
+  const particle = {};
+  const count = mobile.matches ? 6900 : openingDots.length;
+  ctx.globalCompositeOperation = 'lighter';
+  for (let index = 0; index < count; index++) {
+    const dot = openingDots[index];
+    const gather = smoothStep((openingTime - dot.delay) / 2.23);
+    const spin = dot.startAngle + openingTime * (1.13 + dot.delay * .29);
+    const drift = (1 - gather) * dot.startRadius;
+    particle.x = dot.x * gather + Math.cos(spin) * drift;
+    particle.y = dot.startHeight + (dot.y - dot.startHeight) * gather;
+    particle.z = dot.z * gather + Math.sin(spin) * drift * .61;
+    project(particle, view, p);
+    if (p.x < -6 || p.x > width + 6 || p.y < -6 || p.y > height + 6) continue;
+    const twinkle = .76 + .24 * Math.sin(openingTime * 2.65 + dot.phase);
+    ctx.globalAlpha = opacity * entrance * dot.strength * (.25 + gather * .75) * twinkle;
+    ctx.fillStyle = dot.color;
+    const size = dot.size * p.depth * clamp(scale / 412, .67, 1.52);
+    ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+  }
+
+  const trail = smoothStep((openingTime - 1.24) / 2.61);
+  if (trail > 0) {
+    const segments = Math.ceil(trail * 420);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let step = 0; step <= segments; step++) {
+      const heightAlongTree = 1 - Math.min(trail, step / 420);
+      const turn = step / 420 * TAU * 4.25 + .44;
+      project(point(heightAlongTree, turn, .413 * heightAlongTree ** 1.11), view, p);
+      if (step === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    }
+    ctx.strokeStyle = '#ffd58d';
+    ctx.globalAlpha = opacity * .13;
+    ctx.lineWidth = 6.2;
+    ctx.stroke();
+    ctx.globalAlpha = opacity * .7;
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+    if (trail < 1) spriteAt(amberGlow, p.x, p.y, 45 * clamp(scale / 420, .55, 1.55));
+  }
+  const starLight = smoothStep((openingTime - 2.9) / 1.45);
+  if (starLight > 0) {
+    const tip = project({ x: 0, y: -.041, z: 0 }, view);
+    const radius = 14 * clamp(scale / 420, .62, 1.67);
+    ctx.globalAlpha = opacity * starLight * .76;
+    spriteAt(amberGlow, tip.x, tip.y, radius * 9);
+    ctx.globalAlpha = opacity * starLight;
+    shape('#fff1d4', [
+      [tip.x, tip.y - radius], [tip.x + radius * .18, tip.y - radius * .18],
+      [tip.x + radius * .72, tip.y], [tip.x + radius * .18, tip.y + radius * .15],
+      [tip.x, tip.y + radius], [tip.x - radius * .18, tip.y + radius * .15],
+      [tip.x - radius * .72, tip.y], [tip.x - radius * .18, tip.y - radius * .18]
+    ]);
+  }
+  ctx.restore();
+}
+
 function updateOpening(delta) {
   if (!openingFinished) {
     openingTime += delta;
     openingFinished = openingTime >= openingDuration;
   }
-  stageMix = openingFinished ? 1 : smoothStep((openingTime - 3.37) / .88);
+  stageMix = openingFinished ? 1 : smoothStep((openingTime - openingFadeStart) / (openingDuration - openingFadeStart));
   opening.hidden = openingFinished;
   opening.style.opacity = String(1 - stageMix);
   frame.style.opacity = String(stageMix);
   frame.style.visibility = stageMix > .02 ? 'visible' : 'hidden';
-  setSceneSize();
+  const move = 1 - Math.exp(-delta * 4);
+  openingOffsetX += (openingAimX - openingOffsetX) * move;
+  openingOffsetY += (openingAimY - openingOffsetY) * move;
 }
 
 function updateScatter(delta) {
   scatterClock += delta;
-  const active = Boolean(drag) || handScatter || focusedSlot !== null || scatterClock < scatterUntil;
+  const active = openingFinished && (Boolean(drag) || handScatter || focusedSlot !== null || scatterClock < scatterUntil);
   const target = active ? (reducedMotion.matches ? .28 : 1) : 0;
   const previous = scatter;
   scatter += (target - scatter) * (1 - Math.exp(-(active ? 4.3 : 3.4) * delta));
@@ -737,24 +977,53 @@ function updateScatter(delta) {
   if (!reducedMotion.matches) scatterAngle += delta * scatter * .13;
 }
 
+function drawPointerMarker() {
+  if (!pointerMarker) return;
+  const { x, y } = pointerMarker;
+  const hoveringFrame = photoAt(x, y);
+  const radius = drag ? 22 : hoveringFrame ? 10 : 14;
+  ctx.save();
+  ctx.globalAlpha = .83;
+  ctx.strokeStyle = drag ? '#f77c83' : '#f0c879';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, TAU);
+  ctx.stroke();
+  ctx.globalAlpha = .96;
+  ctx.fillStyle = '#fff9ea';
+  ctx.beginPath();
+  ctx.arc(x, y, 1.4, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
 function animate(time) {
   const delta = clamp((time - (previousTime || time)) / 1000, 0, .035);
   previousTime = time;
   if (!reducedMotion.matches) {
     elapsed += delta;
-    if (!drag) rotation = (rotation + delta * .18) % TAU;
+    if (!drag && !floatingMode) rotation = (rotation + delta * .18) % TAU;
   }
+  const floatTarget = Number(floatingMode);
+  floatingMix = reducedMotion.matches ? floatTarget : floatingMix + (floatTarget - floatingMix) * (1 - Math.exp(-3.4 * delta));
+  if (Math.abs(floatingMix - floatTarget) < .001) floatingMix = floatTarget;
   if (!openingFinished) updateOpening(delta);
   updateScatter(delta);
   updateMusicRhythm(delta);
   lightPulse *= Math.exp(-7 * delta);
   ctx.clearRect(0, 0, width, height);
-  const view = cameraView();
-  const ground = project(groundCenter, view);
-  drawWinterFloor(view, ground);
-  drawSnow();
-  drawTree(view, ground, delta);
-  for (const card of foregroundFrames) drawPhotoFrame(card, .6);
+  if (stageMix > 0) {
+    const view = cameraView();
+    const ground = project(groundCenter, view);
+    lightContext.clearRect(0, 0, width, height);
+    drawWinterFloor(view, ground);
+    drawSnow(view);
+    drawTree(view, ground, delta);
+    drawSceneLighting();
+    for (const card of foregroundFrames) drawPhotoFrame(card, .6);
+    if (openingFinished) drawPointerMarker();
+  }
+  if (!openingFinished) drawOpening();
   requestAnimationFrame(animate);
 }
 
@@ -781,7 +1050,7 @@ canvas.addEventListener('pointerdown', (event) => {
   const { x, y } = scenePoint(event);
   const card = photoAt(x, y);
   drag = {
-    id: event.pointerId, x, y, card, previousFocus: focusedSlot,
+    id: event.pointerId, x, y, card, previousFocus: focusedSlot, inOpening: !openingFinished,
     started: scatterClock, rotation, pitch, moved: false
   };
   lightPulse = 1;
@@ -790,8 +1059,15 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 canvas.addEventListener('pointermove', (event) => {
   const { x, y } = scenePoint(event);
+  if (openingFinished && event.pointerType === 'mouse') {
+    pointerMarker = { x, y };
+    canvas.style.cursor = 'none';
+  }
+  if (!openingFinished && event.pointerType !== 'touch') {
+    openingAimX = (x / width - .5) * 20;
+    openingAimY = (y / height - .5) * 11;
+  }
   if (!drag) {
-    canvas.style.cursor = photoAt(x, y) ? 'pointer' : '';
     return;
   }
   if (event.pointerId !== drag?.id) return;
@@ -802,13 +1078,22 @@ canvas.addEventListener('pointermove', (event) => {
     focusedSlot = drag.previousFocus;
   }
   if (drag.moved) {
+    if (drag.inOpening) return;
     rotation = drag.rotation + offset * .011;
     pitch = clamp(drag.pitch - lift * .011, minPitch, maxPitch);
-    canvas.style.cursor = 'grabbing';
+    if (!pointerMarker) canvas.style.cursor = 'grabbing';
   }
 });
 canvas.addEventListener('pointerup', (event) => {
   if (event.pointerId !== drag?.id) return;
+  if (drag.inOpening) {
+    if (!drag.moved && !openingFinished) {
+      openingTime = openingTime < openingFormed ? openingFormed : Math.max(openingTime, openingFadeStart);
+      updateOpening(0);
+    }
+    cancelDrag();
+    return;
+  }
   if (!drag.moved && drag.card) {
     if (scatterClock - drag.started > .24 || drag.previousFocus === drag.card.slot) focusedSlot = null;
   } else if (!drag.moved && scatterClock - drag.started <= .15) {
@@ -816,15 +1101,25 @@ canvas.addEventListener('pointerup', (event) => {
     else pulseScatter();
   }
   drag = null;
-  canvas.style.cursor = '';
+  canvas.style.cursor = pointerMarker ? 'none' : '';
 });
 function cancelDrag() {
   if (drag?.card) focusedSlot = drag.previousFocus;
   drag = null;
-  canvas.style.cursor = '';
+  canvas.style.cursor = pointerMarker ? 'none' : '';
 }
 canvas.addEventListener('pointercancel', cancelDrag);
 canvas.addEventListener('lostpointercapture', cancelDrag);
+canvas.addEventListener('pointerleave', () => {
+  openingAimX = openingAimY = 0;
+  pointerMarker = undefined;
+  canvas.style.cursor = '';
+});
+get('skip-opening').addEventListener('click', () => {
+  if (openingFinished) return;
+  openingTime = Math.max(openingTime, openingFadeStart);
+  updateOpening(0);
+});
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
   zoom = clamp(zoom - event.deltaY * .001, .75, 1.29);
@@ -859,6 +1154,75 @@ fullscreenButton.addEventListener('click', async () => {
 const photoInput = get('photo-input');
 const albumDialog = get('album-dialog');
 const photoDialog = get('photo-dialog');
+const settingsDialog = get('settings-dialog');
+
+function colorShade(color, gain) {
+  const hex = Number.parseInt(color.slice(1), 16);
+  return '#' + [16, 8, 0].map((shift) => Math.round(clamp(((hex >> shift) & 255) * gain, 0, 255))
+    .toString(16).padStart(2, '0')).join('');
+}
+
+function bindSceneRange(inputId, outputId, update) {
+  const input = get(inputId);
+  const output = get(outputId);
+  input.addEventListener('input', () => {
+    const value = Number(input.value);
+    output.textContent = value;
+    update(value);
+  });
+  return (value) => {
+    input.value = value;
+    output.textContent = value;
+  };
+}
+
+const showParticleCount = bindSceneRange('particle-count', 'particle-total', (value) => { particleCount = value; });
+const showBoxCount = bindSceneRange('box-count', 'box-total', (value) => { boxCount = value; });
+const showBallCount = bindSceneRange('ball-count', 'ball-total', (value) => { ballCount = value; });
+get('settings').addEventListener('click', () => {
+  showParticleCount(particleCount ?? (mobile.matches ? mobileNeedleCount : needles.length));
+  showBoxCount(boxCount ?? (mobile.matches ? 80 : 160));
+  showBallCount(ballCount ?? (mobile.matches ? 80 : 160));
+  settingsDialog.showModal();
+});
+get('scene-mode').addEventListener('change', (event) => { floatingMode = event.target.value === 'float'; });
+
+function bindParticleColor(inputId, indexes) {
+  get(inputId).addEventListener('input', (event) => {
+    for (const index of indexes) particleLights[index] = particleLight(colorShade(event.target.value, 1 + index * .055));
+  });
+}
+bindParticleColor('particle-color', [0, 1, 2, 3]);
+bindParticleColor('accent-color', [4, 5]);
+['box-color-a', 'box-color-b'].forEach((id, index) => {
+  get(id).addEventListener('input', (event) => {
+    const color = event.target.value;
+    boxPalettes[index] = [color, colorShade(color, .56), colorShade(color, 1.33)];
+  });
+});
+get('ball-color').addEventListener('input', (event) => {
+  const color = event.target.value;
+  for (let index = 0; index < ornaments.length; index++) {
+    ornaments[index] = bellSprite([colorShade(color, 2.1), color, colorShade(color, .23)]);
+  }
+});
+
+const countdown = get('countdown');
+const countdownParts = ['天', '时', '分', '秒'].map((unit) => {
+  const value = document.createElement('span');
+  countdown.append(value);
+  return { unit, value };
+});
+
+function updateCountdown(now = new Date()) {
+  const christmas = new Date(now.getFullYear(), 11, 25);
+  if (now >= new Date(now.getFullYear(), 11, 26)) christmas.setFullYear(now.getFullYear() + 1);
+  const seconds = Math.max(0, Math.ceil((christmas - now) / 1000));
+  const parts = [Math.floor(seconds / 86400), Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60];
+  countdownParts.forEach(({ unit, value }, index) => {
+    value.textContent = String(parts[index]).padStart(index ? 2 : 1, '0') + ' ' + unit;
+  });
+}
 
 function updateAlbum() {
   const grid = get('photos');
@@ -889,6 +1253,9 @@ function updateAlbum() {
       photoFrameMotion.delete(photo.slot);
       URL.revokeObjectURL(photo.url);
       get('album-status').textContent = '已从树上移除照片。';
+      changePhotoStore('readwrite', (store) => store.delete(photo.slot)).then((result) => {
+        if (result === null && hasPhotoStorage) get('album-status').textContent = '已从树上移除，浏览器中的照片记录暂时无法更新。';
+      });
       updateAlbum();
       (grid.children[Math.min(index, grid.children.length - 1)]?.firstElementChild || get('add-photos')).focus();
     });
@@ -927,6 +1294,40 @@ function loadPhoto(file) {
   });
 }
 
+let hasPhotoStorage = false;
+const photoDatabase = new Promise((resolve) => {
+  if (!window.indexedDB) return resolve(null);
+  const request = window.indexedDB.open('christmas-gallery', 1);
+  request.onupgradeneeded = () => request.result.createObjectStore('frames', { keyPath: 'slot' });
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = request.onblocked = () => resolve(null);
+}).catch(() => null);
+
+async function changePhotoStore(mode, action) {
+  const database = await photoDatabase;
+  if (!database) return null;
+  return new Promise((resolve) => {
+    const transaction = database.transaction('frames', mode);
+    const request = action(transaction.objectStore('frames'));
+    transaction.oncomplete = () => resolve(request?.result ?? true);
+    transaction.onabort = transaction.onerror = () => resolve(null);
+  }).catch(() => null);
+}
+
+const albumReady = changePhotoStore('readonly', (store) => store.getAll()).then(async (records) => {
+  hasPhotoStorage = Array.isArray(records);
+  if (!hasPhotoStorage) {
+    get('album-help').textContent = '选择照片，把它们放进树旁的相框。照片在当前页面有效。';
+    return;
+  }
+  const restored = await Promise.all(records.map(async (entry) => {
+    const photo = await loadPhoto(entry.file);
+    return photo && { ...photo, slot: entry.slot };
+  }));
+  previewImages.push(...restored.filter(Boolean));
+  updateAlbum();
+});
+
 get('album').addEventListener('click', () => albumDialog.showModal());
 get('add-photos').addEventListener('click', () => photoInput.click());
 photoInput.addEventListener('change', async () => {
@@ -935,19 +1336,31 @@ photoInput.addEventListener('change', async () => {
   if (!files.length) return;
   const addButton = get('add-photos');
   addButton.disabled = true;
+  await albumReady;
   const selected = files.slice(0, photoLimit - previewImages.length);
-  const loaded = (await Promise.all(selected.map(loadPhoto))).filter(Boolean);
+  const loaded = (await Promise.all(selected.map(async (file) => {
+    const photo = await loadPhoto(file);
+    return photo && { photo, file };
+  }))).filter(Boolean);
   const usedSlots = new Set(previewImages.map((photo) => photo.slot));
+  const saved = [];
   let slot = 0;
-  for (const photo of loaded) {
+  for (const { photo, file } of loaded) {
     while (usedSlots.has(slot)) slot++;
     previewImages.push({ ...photo, slot });
+    saved.push({ slot, file });
     slot++;
   }
   const messages = [];
   if (loaded.length) messages.push('已挂上 ' + loaded.length + ' 张照片。');
   if (selected.length !== files.length) messages.push('最多可挂 ' + photoLimit + ' 张照片。');
   if (loaded.length < selected.length) messages.push('有照片无法读取，请选择浏览器支持的图片。');
+  if (saved.length && hasPhotoStorage) {
+    const stored = await changePhotoStore('readwrite', (store) => {
+      for (const entry of saved) store.put(entry);
+    });
+    if (stored === null) messages.push('照片已显示，浏览器存储暂时不可用。');
+  }
   get('album-status').textContent = messages.join('');
   updateAlbum();
 });
@@ -957,7 +1370,7 @@ get('next-photo').addEventListener('click', () => stepPhoto(1));
 for (const button of document.querySelectorAll('[data-close]')) {
   button.addEventListener('click', () => get(button.dataset.close).close());
 }
-for (const dialog of [albumDialog, photoDialog]) {
+for (const dialog of [albumDialog, photoDialog, settingsDialog]) {
   dialog.addEventListener('click', (event) => {
     const bounds = dialog.getBoundingClientRect();
     const outside = event.clientX < bounds.left || event.clientX > bounds.right ||
@@ -971,6 +1384,8 @@ photoDialog.addEventListener('close', () => {
 
 const musicButton = get('music');
 const music = get('background-music');
+const trackInput = get('track-input');
+let customTrack;
 let musicChoiceMade = false;
 let analysisContext;
 let musicAnalyser;
@@ -1054,14 +1469,31 @@ musicButton.addEventListener('click', () => {
     playMusic();
   } else music.pause();
 });
+get('choose-track').addEventListener('click', () => trackInput.click());
+trackInput.addEventListener('change', () => {
+  const [file] = trackInput.files;
+  trackInput.value = '';
+  if (!file) return;
+  if (customTrack) URL.revokeObjectURL(customTrack);
+  customTrack = URL.createObjectURL(file);
+  const wasPlaying = !music.paused;
+  music.src = customTrack;
+  get('track-name').textContent = file.name;
+  get('track-status').textContent = '';
+  if (wasPlaying) playMusic(true);
+});
+music.addEventListener('error', () => {
+  if (customTrack) get('track-status').textContent = '这首音乐无法播放，请选择 MP3 或其他浏览器支持的音频。';
+});
 playMusic(true);
 
 const cameraButton = get('camera');
 const cameraVideo = get('camera-video');
 const cameraPreview = get('camera-preview');
-const mediaPipe = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
-let detectorPromise;
+const handAssets = './vendor/mediapipe-hands/';
+let handsScript;
 let stream, cameraLoop;
+let cameraDetector, cameraInference;
 let cameraRequest = 0;
 let gestureFrame = 0;
 let lastVideoTime = -1;
@@ -1070,24 +1502,38 @@ let pinchFrames = 0;
 let gestureFrameSlot = null;
 let frameBeforePinch = null;
 
-function createDetector() {
-  if (!detectorPromise) {
-    detectorPromise = import(mediaPipe + '/vision_bundle.mjs').then(async ({ FilesetResolver, HandLandmarker }) => {
-      const files = await FilesetResolver.forVisionTasks(mediaPipe + '/wasm');
-      return HandLandmarker.createFromOptions(files, {
-        baseOptions: {
-          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
-          delegate: 'CPU'
-        },
-        runningMode: 'VIDEO',
-        numHands: 1
-      });
+function loadHandsScript() {
+  if (!handsScript) {
+    handsScript = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = handAssets + 'hands.js';
+      script.onload = () => typeof window.Hands === 'function' ? resolve(window.Hands) : reject(new Error('Hands unavailable'));
+      script.onerror = () => reject(new Error('Hands script failed to load'));
+      document.head.append(script);
     }).catch((error) => {
-      detectorPromise = undefined;
+      handsScript = undefined;
       throw error;
     });
   }
-  return detectorPromise;
+  return handsScript;
+}
+
+async function createDetector() {
+  const Hands = await loadHandsScript();
+  const detector = new Hands({ locateFile: (file) => handAssets + file });
+  detector.setOptions({ modelComplexity: 1, maxNumHands: 1, minDetectionConfidence: .5, minTrackingConfidence: .5 });
+  try {
+    await detector.initialize();
+    return detector;
+  } catch (error) {
+    releaseDetector(detector);
+    throw error;
+  }
+}
+
+function releaseDetector(detector, pending) {
+  if (detector) Promise.resolve(pending).catch(() => {}).then(() => detector.close()).catch(() => {});
 }
 
 function setCameraButton(text, active) {
@@ -1098,6 +1544,8 @@ function setCameraButton(text, active) {
 function stopCamera() {
   cameraRequest++;
   cancelAnimationFrame(cameraLoop);
+  releaseDetector(cameraDetector, cameraInference);
+  cameraDetector = cameraInference = undefined;
   stream?.getTracks().forEach((track) => track.stop());
   stream = undefined;
   cameraVideo.srcObject = null;
@@ -1157,20 +1605,25 @@ function handleHand(hand) {
   else if (pinchFrames === 3 && !albumDialog.open && !photoDialog.open) focusGestureFrame(hand);
 }
 
-function trackCamera(detector, time) {
+async function trackCamera(detector, request, time) {
+  if (request !== cameraRequest) return;
   if (cameraVideo.readyState >= 2 && cameraVideo.currentTime !== lastVideoTime && time - gestureFrame >= 75) {
     gestureFrame = time;
     lastVideoTime = cameraVideo.currentTime;
     try {
-      const result = detector.detectForVideo(cameraVideo, time);
-      handleHand(result.landmarks[0]);
+      cameraInference = detector.send({ image: cameraVideo });
+      await cameraInference;
     } catch {
-      stopCamera();
-      notify('手势识别中断，已关闭摄像头。');
+      if (request === cameraRequest) {
+        stopCamera();
+        notify('手势识别中断，已关闭摄像头。');
+      }
       return;
     }
+    if (request !== cameraRequest) return;
+    cameraInference = undefined;
   }
-  cameraLoop = requestAnimationFrame((nextTime) => trackCamera(detector, nextTime));
+  cameraLoop = requestAnimationFrame((nextTime) => trackCamera(detector, request, nextTime));
 }
 
 cameraButton.addEventListener('click', async () => {
@@ -1178,7 +1631,7 @@ cameraButton.addEventListener('click', async () => {
     stopCamera();
     return;
   }
-  if (!navigator.mediaDevices?.getUserMedia) {
+  if (!navigator.mediaDevices?.getUserMedia || window.location?.protocol === 'file:') {
     notify('摄像头手势需要通过 HTTPS 或本地服务器打开。');
     return;
   }
@@ -1204,10 +1657,17 @@ cameraButton.addEventListener('click', async () => {
     loadingModel = true;
     notify('正在加载手势识别。');
     const detector = await createDetector();
-    if (request !== cameraRequest) return;
+    if (request !== cameraRequest) {
+      releaseDetector(detector);
+      return;
+    }
+    cameraDetector = detector;
+    detector.onResults((result) => {
+      if (request === cameraRequest) handleHand(result.multiHandLandmarks?.[0]);
+    });
     setCameraButton('关闭手势', true);
     notify('手势已开启。');
-    cameraLoop = requestAnimationFrame((time) => trackCamera(detector, time));
+    cameraLoop = requestAnimationFrame((time) => trackCamera(detector, request, time));
   } catch (error) {
     if (request !== cameraRequest) return;
     stopCamera();
@@ -1216,7 +1676,7 @@ cameraButton.addEventListener('click', async () => {
       NotFoundError: '没有找到可用的摄像头。',
       NotReadableError: '摄像头无法启动，请检查是否被其他应用占用。'
     };
-    notify(loadingModel ? '手势模型加载失败，请检查网络后重试。' : errors[error.name] || '摄像头暂时无法启动。');
+    notify(loadingModel ? '手势引擎加载失败，请确认网站已发布手势资源。' : errors[error.name] || '摄像头暂时无法启动。');
   }
 });
 
@@ -1227,7 +1687,7 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowRight') stepPhoto(1);
     return;
   }
-  if (albumDialog.open) return;
+  if (albumDialog.open || settingsDialog.open) return;
   switch (event.key) {
     case 'ArrowLeft': rotation += .19; break;
     case 'ArrowRight': rotation -= .19; break;
@@ -1257,6 +1717,8 @@ document.addEventListener('keydown', (event) => {
 
 window.addEventListener('pagehide', stopCamera);
 window.addEventListener('resize', resize);
+updateCountdown();
+setInterval(updateCountdown, 1000);
 resize();
 updateOpening(0);
 requestAnimationFrame(animate);

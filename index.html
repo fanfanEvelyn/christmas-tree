@@ -13,9 +13,10 @@
   <main class="experience">
     <audio id="background-music" src="./若琪 - 爱情太美爱情太伤.mp3" preload="metadata" loop></audio>
     <canvas id="scene" tabindex="0" aria-label="星光圣诞树。轻点或按住空白处绽放星光。拖动或使用方向键环绕，点击相框放大。"></canvas>
-    <div id="opening" class="opening" aria-hidden="true">
+    <div id="opening" class="opening">
       <p lang="en">Merry Christmas</p>
       <p>愿星光落在你的冬夜</p>
+      <button id="skip-opening" type="button">跳过开场 <span aria-hidden="true">›</span></button>
     </div>
     <div class="frame">
       <header class="topbar">
@@ -26,12 +27,16 @@
           <button id="fullscreen" class="icon-button" type="button" aria-label="全屏欣赏" title="全屏欣赏" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5"/></svg>
           </button>
+          <button id="settings" class="icon-button" type="button" aria-label="圣诞布置" title="圣诞布置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
+          </button>
         </div>
       </header>
       <section class="greeting" aria-labelledby="title">
         <p class="greeting-mark" lang="en"><span aria-hidden="true">✧</span> Christmas Eve is coming</p>
         <h1 id="title" lang="en">Merry <em>Christmas</em></h1>
         <p class="wish">愿今晚的星光，为你而亮</p>
+        <div id="countdown" class="countdown" aria-label="圣诞倒计时"></div>
       </section>
       <footer class="bottom-bar">
         <p class="hint"><span aria-hidden="true">✧</span> <span class="hint-label">轻点或按住绽放星光</span><span class="desktop-hint"> · 拖动旋转</span></p>
@@ -60,11 +65,41 @@
       <h2 id="album-title">回忆相册</h2>
       <button class="close" type="button" data-close="album-dialog" aria-label="关闭相册">×</button>
     </div>
-    <p id="album-help">选择照片，把它们放进树旁的相框。照片仅保留在当前页面。</p>
+    <p id="album-help">选择照片，把它们放进树旁的相框。照片保存在当前浏览器。</p>
     <div id="photos" class="photos"></div>
     <button id="add-photos" type="button" class="accent-button">＋ 添加照片</button>
     <input id="photo-input" type="file" accept="image/*" multiple hidden>
     <p id="album-status" class="album-status" role="status"></p>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-header">
+      <h2 id="settings-title">圣诞布置</h2>
+      <button class="close" type="button" data-close="settings-dialog" aria-label="关闭布置">×</button>
+    </div>
+    <div class="settings-controls">
+      <label for="scene-mode">展示模式</label>
+      <select id="scene-mode"><option value="tree">圣诞树</option><option value="float">星光漂浮</option></select>
+      <label for="particle-count">星光粒子 <output id="particle-total" for="particle-count"></output></label>
+      <input id="particle-count" type="range" min="1000" max="12000" step="100" value="12000">
+      <label for="box-count">礼物盒 <output id="box-total" for="box-count"></output></label>
+      <input id="box-count" type="range" min="0" max="220" step="10" value="160">
+      <label for="ball-count">彩球 <output id="ball-total" for="ball-count"></output></label>
+      <input id="ball-count" type="range" min="0" max="220" step="10" value="160">
+    </div>
+    <div class="color-controls">
+      <label>星光主色 <input id="particle-color" type="color" value="#ffd98a"></label>
+      <label>星光点缀 <input id="accent-color" type="color" value="#ff8c86"></label>
+      <label>礼盒 A <input id="box-color-a" type="color" value="#982d32"></label>
+      <label>礼盒 B <input id="box-color-b" type="color" value="#2d4835"></label>
+      <label>彩球 <input id="ball-color" type="color" value="#a46c20"></label>
+    </div>
+    <div class="music-setting">
+      <span id="track-name">若琪 · 爱情太美爱情太伤</span>
+      <button id="choose-track" class="accent-button" type="button">更换音乐</button>
+      <input id="track-input" type="file" accept="audio/*" hidden>
+      <p id="track-status" role="status"></p>
+    </div>
   </dialog>
 
   <dialog id="photo-dialog" class="photo-dialog" aria-label="回忆相框">
