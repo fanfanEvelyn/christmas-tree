@@ -778,7 +778,6 @@ function photoAt(x, y) {
 
 canvas.addEventListener('pointerdown', (event) => {
   if (drag || event.button !== 0) return;
-  if (event.pointerType !== 'touch') startMusicOnInteraction();
   const { x, y } = scenePoint(event);
   const card = photoAt(x, y);
   drag = {
@@ -810,7 +809,6 @@ canvas.addEventListener('pointermove', (event) => {
 });
 canvas.addEventListener('pointerup', (event) => {
   if (event.pointerId !== drag?.id) return;
-  startMusicOnInteraction();
   if (!drag.moved && drag.card) {
     if (scatterClock - drag.started > .24 || drag.previousFocus === drag.card.slot) focusedSlot = null;
   } else if (!drag.moved && scatterClock - drag.started <= .15) {
@@ -1026,31 +1024,37 @@ function syncMusicButton() {
 }
 
 async function playMusic(quiet = false) {
-  if (!music.paused || musicButton.disabled) return;
-  musicButton.disabled = true;
-  startMusicAnalysis();
   try {
     await music.play();
-    musicChoiceMade = true;
-  } catch {
-    if (!quiet) notify('背景音乐暂时无法播放。');
+  } catch (error) {
+    if (!quiet && error.name !== 'AbortError') notify('背景音乐暂时无法播放。');
   } finally {
-    musicButton.disabled = false;
     syncMusicButton();
   }
 }
 
-function startMusicOnInteraction() {
-  if (!musicChoiceMade && !music.error) playMusic(true);
+function startMusicOnInteraction(event) {
+  if (event && musicButton.contains(event.target)) return;
+  if (music.error || (music.paused && musicChoiceMade)) return;
+  startMusicAnalysis();
+  if (music.paused) playMusic(true);
 }
 
-music.addEventListener('playing', syncMusicButton);
+music.addEventListener('play', syncMusicButton);
+music.addEventListener('playing', () => {
+  musicChoiceMade = true;
+  syncMusicButton();
+});
 music.addEventListener('pause', syncMusicButton);
+document.addEventListener('click', startMusicOnInteraction, true);
 musicButton.addEventListener('click', () => {
   musicChoiceMade = true;
-  if (music.paused) playMusic();
-  else music.pause();
+  if (music.paused) {
+    startMusicAnalysis();
+    playMusic();
+  } else music.pause();
 });
+playMusic(true);
 
 const cameraButton = get('camera');
 const cameraVideo = get('camera-video');
